@@ -48,6 +48,45 @@ class TestAgentRegistry:
     def test_delete_nonexistent_agent(self):
         assert not self.registry.delete("nonexistent-id")
 
+    def test_update_config(self):
+        agent_id = self.registry.register("test-agent", "worker.processor")
+        assert self.registry.update_config(agent_id, {"key": "val"})
+        agent = self.registry.get(agent_id)
+        assert agent["config"] == {"key": "val"}
+
+    def test_update_config_nonexistent(self):
+        with pytest.raises(KeyError):
+            self.registry.update_config("nonexistent-id", {"key": "val"})
+
+    def test_update_config_invalid_type(self):
+        agent_id = self.registry.register("test-agent", "worker.processor")
+        with pytest.raises(ValueError):
+            self.registry.update_config(agent_id, "invalid")
+
+    def test_batch_update_config(self):
+        id1 = self.registry.register("agent-1", "worker.processor")
+        id2 = self.registry.register("agent-2", "worker.analyzer")
+        updates = [
+            {"agent_id": id1, "config": {"x": 1}},
+            {"agent_id": id2, "config": {"y": 2}}
+        ]
+        results = self.registry.batch_update_config(updates)
+        assert len(results) == 2
+        assert self.registry.get(id1)["config"] == {"x": 1}
+        assert self.registry.get(id2)["config"] == {"y": 2}
+
+    def test_batch_update_config_atomicity_on_failure(self):
+        id1 = self.registry.register("agent-1", "worker.processor")
+        updates = [
+            {"agent_id": id1, "config": {"x": 1}},
+            {"agent_id": "nonexistent-id", "config": {"y": 2}}
+        ]
+        with pytest.raises(KeyError):
+            self.registry.batch_update_config(updates)
+        
+        # Verify atomicity: id1's config must NOT be modified
+        assert self.registry.get(id1)["config"] == {}
+
 # 2019-01-23T10:28:57 update
 
 # 2019-01-28T18:15:57 update

@@ -54,6 +54,29 @@ async def stop_agent(agent_id: str):
 async def agent_count():
     return {"count": registry.count()}
 
+
+@router.put("/agents/{agent_id}/config")
+async def update_agent_config(agent_id: str, config: Dict):
+    try:
+        registry.update_config(agent_id, config)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "updated"}
+
+
+@router.put("/agents/config/batch")
+async def batch_update_agent_config(updates: List[Dict]):
+    try:
+        results = registry.batch_update_config(updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Agent not found: {exc.args[0]}")
+    return {"updates": results}
+
+
 # 2019-03-18T11:10:18 update
 
 # 2019-04-22T13:58:05 update
