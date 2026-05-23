@@ -2,12 +2,41 @@
 
 import time
 import logging
-from typing import Callable
+from typing import Callable, Dict, List
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
+
+
+class EndpointRateLimiter:
+    def __init__(self):
+        self._limits: Dict[str, int] = {}
+        self._windows: Dict[str, float] = {}
+        self._counters: Dict[str, Dict[str, List[float]]] = {}
+
+    def set_limit(self, endpoint: str, max_requests: int, window: float = 60.0) -> None:
+        self._limits[endpoint] = max_requests
+        self._windows[endpoint] = window
+        if endpoint not in self._counters:
+            self._counters[endpoint] = {}
+
+    def check(self, endpoint: str, client_key: str) -> bool:
+        if endpoint not in self._limits:
+            return True
+        max_req = self._limits[endpoint]
+        window = self._windows[endpoint]
+        now = time.monotonic()
+        if client_key not in self._counters[endpoint]:
+            self._counters[endpoint][client_key] = []
+        timestamps = self._counters[endpoint][client_key]
+        # Purge old timestamps
+        timestamps[:] = [t for t in timestamps if now - t < window]
+        if len(timestamps) >= max_req:
+            return False
+        timestamps.append(now)
+        return True
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -24,11 +53,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.max_requests = max_requests
         self.window = window
-        self._requests = {}
+        self._requests: Dict[str, List[float]] = {}
+        self.endpoint_limiter = EndpointRateLimiter()
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         client_ip = request.client.host if request.client else "unknown"
         now = time.time()
+        endpoint = request.url.path
 
         if client_ip not in self._requests:
             self._requests[client_ip] = []
@@ -38,8 +69,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if len(self._requests[client_ip]) >= self.max_requests:
             return Response(status_code=429, content="Too many requests")
 
+        if not self.endpoint_limiter.check(endpoint, client_ip):
+            return Response(
+                status_code=429,
+                content=f"Rate limit exceeded for endpoint: {endpoint}",
+                headers={"X-RateLimit-Endpoint": endpoint},
+            )
+
         self._requests[client_ip].append(now)
         return await call_next(request)
+
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
