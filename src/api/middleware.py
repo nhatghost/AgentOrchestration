@@ -2,12 +2,24 @@
 
 import time
 import logging
-from typing import Callable
+from typing import Callable, Optional
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 logger = logging.getLogger(__name__)
+
+security = HTTPBearer(auto_error=False)
+
+
+def require_active_membership(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> str:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Missing credentials")
+    return credentials.credentials
 
 
 class AuthMiddleware(BaseHTTPMiddleware):

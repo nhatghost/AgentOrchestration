@@ -3,8 +3,30 @@
 import json
 import logging
 import sys
+import os
+import tempfile
+import threading
 from datetime import datetime
 from typing import Dict, Optional
+
+_write_lock = threading.Lock()
+
+
+def atomic_write(path, data):
+    with _write_lock:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(fd)
+            os.replace(tmp, path)
+        except:
+            try:
+                os.unlink(tmp)
+            except:
+                pass
+            raise
 
 
 class StructuredFormatter(logging.Formatter):
