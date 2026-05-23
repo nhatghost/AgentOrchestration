@@ -1,0 +1,10 @@
+# Dependency review security exceptions registry.
+# Record decisions and reasons to allow specific vulnerabilities under controlled conditions.
+
+allowed_vulnerabilities:
+  - package: "urllib3"
+    cve: "CVE-2023-37895"
+    reason: "Only used in internal test suite orchestrations, no public network exposure."
+  - package: "requests"
+    cve: "CVE-2024-35195"
+    reason: "Internal client TLS validation override is isolated via sandboxes."
