@@ -7,11 +7,25 @@ from uuid import uuid4
 
 
 class AgentExecutor:
-    def __init__(self, max_concurrent: int = 5):
+    def __init__(
+        self,
+        max_concurrent: int = 5,
+        max_results: Optional[int] = 100,
+        result_ttl_seconds: Optional[float] = None,
+    ):
+        if max_results is not None and max_results <= 0:
+            raise ValueError("max_results must be positive")
+        if result_ttl_seconds is not None and result_ttl_seconds <= 0:
+            raise ValueError("result_ttl_seconds must be positive")
+
         self.max_concurrent = max_concurrent
+        self.max_results = max_results
+        self.result_ttl_seconds = result_ttl_seconds
+
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._results: Dict[str, Any] = {}
+        self._result_timestamps: Dict[str, float] = {}
 
     async def execute(self, agent_id: str, task: Dict[str, Any], handler: Callable) -> str:
         execution_id = str(uuid4())
@@ -23,10 +37,13 @@ class AgentExecutor:
             try:
                 result = await task_obj
                 self._results[execution_id] = result
+                self._result_timestamps[execution_id] = time.time()
             except Exception as e:
                 self._results[execution_id] = {"error": str(e)}
+                self._result_timestamps[execution_id] = time.time()
             finally:
                 self._active_tasks.pop(execution_id, None)
+                self._cleanup_results()
         return execution_id
 
     async def _run_execution(self, exec_id: str, agent_id: str, task: Dict, handler: Callable) -> Any:
@@ -42,7 +59,32 @@ class AgentExecutor:
             "timestamp": time.time(),
         }
 
+    def _cleanup_results(self) -> None:
+        now = time.time()
+
+        # 1. TTL-based eviction
+        if self.result_ttl_seconds is not None:
+            expired_keys = [
+                k for k, ts in self._result_timestamps.items()
+                if now - ts > self.result_ttl_seconds
+            ]
+            for k in expired_keys:
+                self._results.pop(k, None)
+                self._result_timestamps.pop(k, None)
+
+        # 2. FIFO-based eviction
+        if self.max_results is not None and len(self._results) > self.max_results:
+            sorted_keys = sorted(
+                self._result_timestamps.keys(),
+                key=lambda k: self._result_timestamps[k]
+            )
+            excess = len(self._results) - self.max_results
+            for k in sorted_keys[:excess]:
+                self._results.pop(k, None)
+                self._result_timestamps.pop(k, None)
+
     def get_result(self, execution_id: str) -> Optional[Any]:
+        self._cleanup_results()
         return self._results.get(execution_id)
 
     def cancel(self, execution_id: str) -> bool:
