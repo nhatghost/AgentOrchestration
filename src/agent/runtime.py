@@ -7,6 +7,8 @@ import logging
 from enum import Enum
 from typing import Dict, Optional
 
+from src.common.trace import TraceAggregator, DEFAULT_MEMORY_LIMIT_BYTES
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,9 +21,10 @@ class RuntimeState(Enum):
 
 
 class AgentRuntime:
-    def __init__(self):
+    def __init__(self, trace_limit_bytes: int = DEFAULT_MEMORY_LIMIT_BYTES):
         self._processes: Dict[str, subprocess.Popen] = {}
         self._states: Dict[str, RuntimeState] = {}
+        self.trace_aggregator = TraceAggregator(trace_limit_bytes)
 
     def start(self, agent_id: str, command: list, env: Optional[Dict] = None) -> bool:
         if agent_id in self._processes and self._processes[agent_id].poll() is None:
