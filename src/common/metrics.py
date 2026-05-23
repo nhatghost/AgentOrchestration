@@ -2,12 +2,18 @@
 
 import time
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, Optional
 from threading import Lock
 
 
+DEFAULT_EXPORT_COUNTER_MAX = (2**63) - 1
+
+
 class MetricsCollector:
-    def __init__(self):
+    def __init__(self, exporter_counter_max: Optional[int] = DEFAULT_EXPORT_COUNTER_MAX):
+        if exporter_counter_max is not None and exporter_counter_max < 0:
+            raise ValueError("exporter_counter_max must be non-negative")
+        self.exporter_counter_max = exporter_counter_max
         self._lock = Lock()
         self._counters: Dict[str, int] = defaultdict(int)
         self._gauges: Dict[str, float] = {}
@@ -38,10 +44,25 @@ class MetricsCollector:
                 return duration
         return 0.0
 
-    def snapshot(self) -> Dict:
+    def _validate_export_counters(self, counters: Dict[str, int], limit: Optional[int]) -> None:
+        if limit is None:
+            return
+        for metric, val in counters.items():
+            if val > limit:
+                raise ValueError(f"counter {metric}={val} exceeds exporter limit {limit}")
+
+    def snapshot(self, exporter: bool = False, max_counter_value: Optional[int] = None) -> Dict:
+        if max_counter_value is not None and max_counter_value < 0:
+            raise ValueError("max_counter_value must be non-negative")
+
         with self._lock:
+            counters_copy = dict(self._counters)
+            if exporter:
+                limit = max_counter_value if max_counter_value is not None else self.exporter_counter_max
+                self._validate_export_counters(counters_copy, limit)
+
             return {
-                "counters": dict(self._counters),
+                "counters": counters_copy,
                 "gauges": dict(self._gauges),
                 "histograms": {k: {"count": len(v), "sum": sum(v), "avg": sum(v) / len(v) if v else 0}
                                for k, v in self._histograms.items()},

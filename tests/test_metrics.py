@@ -31,6 +31,41 @@ class TestMetricsCollector:
         duration = self.metrics.stop_timer("operation")
         assert duration > 0.005
 
+    def test_exporter_limit_validation(self):
+        # 1. Constructor input validation
+        with pytest.raises(ValueError):
+            MetricsCollector(exporter_counter_max=-1)
+
+        # 2. snapshot validation with default limits
+        collector = MetricsCollector()
+        collector.increment("requests.total", 100)
+        # Exporter mode with default limit should pass
+        snap = collector.snapshot(exporter=True)
+        assert snap["counters"]["requests.total"] == 100
+
+        # 3. Exceeding custom constructor limit
+        collector_limited = MetricsCollector(exporter_counter_max=50)
+        collector_limited.increment("requests.total", 100)
+        # Non-exporter snapshot should pass
+        snap_non = collector_limited.snapshot(exporter=False)
+        assert snap_non["counters"]["requests.total"] == 100
+        # Exporter snapshot should fail closed with ValueError
+        with pytest.raises(ValueError):
+            collector_limited.snapshot(exporter=True)
+
+        # 4. Overriding via max_counter_value parameter in snapshot
+        collector_override = MetricsCollector(exporter_counter_max=500)
+        collector_override.increment("requests.total", 100)
+        # Snapshot override with safe limit passes
+        snap = collector_override.snapshot(exporter=True, max_counter_value=200)
+        assert snap["counters"]["requests.total"] == 100
+        # Snapshot override with negative limit raises ValueError
+        with pytest.raises(ValueError):
+            collector_override.snapshot(exporter=True, max_counter_value=-10)
+        # Snapshot override exceeding limit raises ValueError
+        with pytest.raises(ValueError):
+            collector_override.snapshot(exporter=True, max_counter_value=50)
+
 # 2019-07-16T09:29:21 update
 
 # 2019-09-09T13:35:42 update
