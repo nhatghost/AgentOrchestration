@@ -1,13 +1,101 @@
 """API middleware components."""
 
 import time
+import uuid
 import logging
-from typing import Callable
+import contextvars
+from typing import Callable, Optional
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
+
+# Context vars for per-request state isolation
+correlation_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("correlation_id", default="")
+tenant_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("tenant_id", default="")
+request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="")
+
+
+def get_correlation_id() -> str:
+    """Get the current request's correlation ID."""
+    return correlation_id_var.get()
+
+
+def get_tenant_id() -> str:
+    """Get the current request's tenant ID."""
+    return tenant_id_var.get()
+
+
+def get_request_id() -> str:
+    """Get the current request's unique ID."""
+    return request_id_var.get()
+
+
+class RequestContextMiddleware(BaseHTTPMiddleware):
+    """Middleware that establishes per-request context with tenant-scoped correlation IDs.
+
+    This middleware ensures correlation IDs and tenant context are properly scoped
+    to each individual request and never leak across requests. Context is set up
+    before the request handler runs and is always cleaned up in a finally block
+    to prevent cross-tenant contamination.
+    """
+
+    CORRELATION_HEADER = "X-Correlation-ID"
+    TENANT_HEADER = "X-Tenant-ID"
+    REQUEST_ID_HEADER = "X-Request-ID"
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        # Generate or extract correlation ID from incoming request
+        correlation_id = request.headers.get(
+            self.CORRELATION_HEADER,
+            str(uuid.uuid4()),
+        )
+        # Extract tenant from header or default to "anonymous"
+        tenant_id = request.headers.get(
+            self.TENANT_HEADER,
+            "anonymous",
+        )
+        request_id = str(uuid.uuid4())
+
+        # Set context vars for this request
+        correlation_id_token = correlation_id_var.set(correlation_id)
+        tenant_id_token = tenant_id_var.set(tenant_id)
+        request_id_token = request_id_var.set(request_id)
+
+        try:
+            response = await call_next(request)
+            # Attach correlation and request IDs to response headers
+            response.headers[self.CORRELATION_HEADER] = correlation_id
+            response.headers[self.REQUEST_ID_HEADER] = request_id
+            if tenant_id != "anonymous":
+                response.headers[self.TENANT_HEADER] = tenant_id
+            return response
+        except Exception as exc:
+            # On error, still return a proper response with tracing headers
+            logger.error(
+                "Request failed",
+                extra={
+                    "correlation_id": correlation_id,
+                    "tenant_id": tenant_id,
+                    "request_id": request_id,
+                    "error": str(exc),
+                },
+            )
+            error_response = Response(
+                status_code=500,
+                content=f"Internal server error (request_id={request_id})",
+            )
+            error_response.headers[self.CORRELATION_HEADER] = correlation_id
+            error_response.headers[self.REQUEST_ID_HEADER] = request_id
+            if tenant_id != "anonymous":
+                error_response.headers[self.TENANT_HEADER] = tenant_id
+            return error_response
+        finally:
+            # Critical: reset context vars to prevent cross-request leakage
+            correlation_id_var.reset(correlation_id_token)
+            tenant_id_var.reset(tenant_id_token)
+            request_id_var.reset(request_id_token)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -45,9 +133,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 class LoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         start = time.time()
+        correlation_id = correlation_id_var.get()
         response = await call_next(request)
         duration = time.time() - start
-        logger.info(f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s")
+        logger.info(
+            f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s",
+            extra={
+                "correlation_id": correlation_id,
+                "duration": duration,
+            },
+        )
         return response
 
 # 2019-03-01T18:35:19 update
