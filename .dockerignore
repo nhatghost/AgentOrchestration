@@ -1,0 +1,49 @@
+# Git metadata
+.git
+.gitignore
+.gitattributes
+.github
+
+# Environment & secrets
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.cert
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python caches / build artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.tox/
+build/
+dist/
+*.egg-info/
+
+# IDE/Editor configs
+.vscode/
+.idea/
+*.swp
+*.swo
+.project
+.pydevproject
+.settings/
+
+# System metadata
+.DS_Store
+Thumbs.db
+
+# Docker files
+Dockerfile
+Dockerfile.*
+docker-compose*.yml

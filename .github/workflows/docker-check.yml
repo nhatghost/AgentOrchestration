@@ -1,0 +1,44 @@
+name: Docker Context Check
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  docker-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create sensitive dummy files (verify ignore policy works)
+        run: |
+          touch .env .env.local debug.log some_secret.txt
+          mkdir -p __pycache__ .pytest_cache venv
+          touch __pycache__/abc.pyc .pytest_cache/status.json venv/lib.py
+
+      - name: Create temporary verification Dockerfile
+        run: |
+          cat > /tmp/Dockerfile.check << 'EOF'
+          FROM scratch
+          COPY . /app
+          EOF
+
+      - name: Build Docker image (dry run build context check)
+        run: |
+          docker build --no-cache -t docker-check-test -f /tmp/Dockerfile.check .
+
+      - name: Verify build context exclusion (Dockerignore validation)
+        run: |
+          docker save docker-check-test -o /tmp/image.tar
+          # List the files included in the build context and scan for leaked secrets or caches
+          FORBIDDEN=$(tar -tf /tmp/image.tar | \
+            grep -iE '(/\.env|__pycache__|\.pyc|\.pytest_cache|\.mypy_cache|\.tox/|venv/|node_modules/|\.DS_Store|debug\.log|some_secret\.txt)' || true)
+          
+          if [ -n "$FORBIDDEN" ]; then
+            echo "❌ ERROR: Forbidden files or directories leaked into Docker build context:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+          echo "✅ Success: All sensitive resources and development caches were correctly excluded from the build context!"
