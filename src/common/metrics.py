@@ -1,6 +1,7 @@
 """Metrics collection and reporting."""
 
 import time
+import math
 from collections import defaultdict
 from typing import Dict, List
 from threading import Lock
@@ -19,6 +20,8 @@ class MetricsCollector:
             self._counters[metric] += value
 
     def gauge(self, metric: str, value: float) -> None:
+        if not math.isfinite(value):
+            raise ValueError(f"Gauge value for '{metric}' must be a finite number: {value}")
         with self._lock:
             self._gauges[metric] = value
 
