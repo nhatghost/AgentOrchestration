@@ -4,6 +4,7 @@ import os
 import signal
 import subprocess
 import logging
+import threading
 from enum import Enum
 from typing import Dict, Optional
 
@@ -19,11 +20,13 @@ class RuntimeState(Enum):
 
 
 class AgentRuntime:
-    def __init__(self):
+    def __init__(self, default_timeout: int = 300):
         self._processes: Dict[str, subprocess.Popen] = {}
         self._states: Dict[str, RuntimeState] = {}
+        self._timeout_handles: Dict[str, threading.Timer] = {}
+        self._default_timeout = default_timeout
 
-    def start(self, agent_id: str, command: list, env: Optional[Dict] = None) -> bool:
+    def start(self, agent_id: str, command: list, env: Optional[Dict] = None, timeout: Optional[int] = None) -> bool:
         if agent_id in self._processes and self._processes[agent_id].poll() is None:
             logger.warning(f"Agent {agent_id} is already running")
             return False
@@ -44,19 +47,49 @@ class AgentRuntime:
             self._processes[agent_id] = proc
             self._states[agent_id] = RuntimeState.RUNNING
             logger.info(f"Agent {agent_id} started (PID: {proc.pid})")
+
+            run_timeout = timeout or self._default_timeout
+            handle = threading.Timer(run_timeout, self._cancel_orphaned, args=[agent_id])
+            handle.daemon = True
+            self._timeout_handles[agent_id] = handle
+            handle.start()
+
             return True
         except Exception as e:
             self._states[agent_id] = RuntimeState.CRASHED
             logger.error(f"Failed to start agent {agent_id}: {e}")
             return False
 
+    def _cancel_orphaned(self, agent_id: str) -> None:
+        proc = self._processes.get(agent_id)
+        if proc and proc.poll() is None:
+            logger.warning(f"Run timeout exceeded for agent {agent_id} (PID: {proc.pid}), canceling orphaned subprocess")
+            self._states[agent_id] = RuntimeState.STOPPING
+            # Windows signals compatibility
+            sig = signal.SIGTERM
+            proc.send_signal(sig)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            self._states[agent_id] = RuntimeState.STOPPED
+            logger.info(f"Orphaned subprocess for agent {agent_id} terminated")
+
+    def _cancel_timeout(self, agent_id: str) -> None:
+        handle = self._timeout_handles.pop(agent_id, None)
+        if handle:
+            handle.cancel()
+
     def stop(self, agent_id: str, timeout: int = 10) -> bool:
         proc = self._processes.get(agent_id)
         if not proc or proc.poll() is not None:
             return False
 
+        self._cancel_timeout(agent_id)
         self._states[agent_id] = RuntimeState.STOPPING
-        proc.send_signal(signal.SIGTERM)
+        sig = signal.SIGTERM
+        proc.send_signal(sig)
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -64,18 +97,21 @@ class AgentRuntime:
             proc.wait()
 
         self._states[agent_id] = RuntimeState.STOPPED
+        self._timeout_handles.pop(agent_id, None)
         logger.info(f"Agent {agent_id} stopped")
         return True
 
     def get_state(self, agent_id: str) -> RuntimeState:
         proc = self._processes.get(agent_id)
         if proc and proc.poll() is not None:
-            self._states[agent_id] = RuntimeState.CRASHED
+            if self._states.get(agent_id) != RuntimeState.STOPPED:
+                self._states[agent_id] = RuntimeState.CRASHED
         return self._states.get(agent_id, RuntimeState.STOPPED)
 
     def is_running(self, agent_id: str) -> bool:
         proc = self._processes.get(agent_id)
         return proc is not None and proc.poll() is None
+
 
 # 2019-01-11T10:56:26 update
 
