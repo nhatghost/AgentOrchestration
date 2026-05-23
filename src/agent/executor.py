@@ -23,6 +23,16 @@ class AgentExecutor:
             try:
                 result = await task_obj
                 self._results[execution_id] = result
+            except asyncio.CancelledError:
+                self._results[execution_id] = {
+                    "status": "cancelled",
+                    "error": "Task execution was cancelled",
+                    "execution_id": execution_id,
+                    "agent_id": agent_id,
+                    "task_id": task.get("id"),
+                    "timestamp": time.time(),
+                }
+                raise
             except Exception as e:
                 self._results[execution_id] = {"error": str(e)}
             finally:
