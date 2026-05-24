@@ -18,6 +18,34 @@ class RuntimeState(Enum):
     CRASHED = "crashed"
 
 
+class ModelMode(Enum):
+    CHAT = "chat"
+    COMPLETION = "completion"
+    EMBEDDING = "embedding"
+    RERANK = "rerank"
+    TOOLS = "tools"
+
+
+class UnsupportedModelModeError(Exception):
+    pass
+
+
+VALID_MODEL_MODES = {mode.value for mode in ModelMode}
+DEFAULT_FALLBACK_MODE = ModelMode.CHAT.value
+
+
+def resolve_model_mode(mode: str) -> str:
+    if mode in VALID_MODEL_MODES:
+        return mode
+
+    logger.warning(
+        "Unsupported model mode '%s' — falling back to '%s'",
+        mode,
+        DEFAULT_FALLBACK_MODE,
+    )
+    return DEFAULT_FALLBACK_MODE
+
+
 class AgentRuntime:
     def __init__(self):
         self._processes: Dict[str, subprocess.Popen] = {}
@@ -34,6 +62,10 @@ class AgentRuntime:
             process_env.update(env)
         process_env["AO_AGENT_ID"] = agent_id
 
+        raw_mode = process_env.get("AO_MODEL_MODE", "")
+        resolved_mode = resolve_model_mode(raw_mode) if raw_mode else DEFAULT_FALLBACK_MODE
+        process_env["AO_MODEL_MODE"] = resolved_mode
+
         try:
             proc = subprocess.Popen(
                 command,
@@ -43,12 +75,13 @@ class AgentRuntime:
             )
             self._processes[agent_id] = proc
             self._states[agent_id] = RuntimeState.RUNNING
-            logger.info(f"Agent {agent_id} started (PID: {proc.pid})")
+            logger.info(f"Agent {agent_id} started (PID: {proc.pid}, mode: {resolved_mode})")
             return True
         except Exception as e:
             self._states[agent_id] = RuntimeState.CRASHED
             logger.error(f"Failed to start agent {agent_id}: {e}")
             return False
+
 
     def stop(self, agent_id: str, timeout: int = 10) -> bool:
         proc = self._processes.get(agent_id)
