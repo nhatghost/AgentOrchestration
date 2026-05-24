@@ -32,6 +32,21 @@ class TestConfig:
         assert data["key1"] == "value1"
         assert data["key2"] == "value2"
 
+    def test_set_owns_nested_dict_state(self):
+        config = Config()
+        source = {"db": {"host": "localhost"}}
+        config.set("runtime.settings", source)
+        source["db"]["host"] = "mutated"
+        assert config.get("runtime.settings.db.host") == "localhost"
+
+    def test_to_dict_returns_isolated_copy(self):
+        config = Config()
+        config.set("service", {"retries": {"max": 3}})
+        exported = config.to_dict()
+        exported["service"]["retries"]["max"] = 99
+        assert config.get("service.retries.max") == 3
+
+
 # 2019-02-01T18:58:35 update
 
 # 2019-07-31T13:45:15 update
