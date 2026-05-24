@@ -1,13 +1,36 @@
-"""CLI entry point for the agent orchestrator."""
-
 import argparse
 import sys
+import os
+from typing import List, Optional
 
 from src.common.config import Config
 from src.common.logging import configure_logging
 
 
-def cli():
+def handle_init(args) -> int:
+    print(f"Initializing project: {args.name}")
+    return 0
+
+
+def handle_deploy(args) -> int:
+    print(f"Deploying agent from manifest: {args.manifest}")
+    if not os.path.exists(args.manifest):
+        print(f"Error: Manifest file '{args.manifest}' does not exist.")
+        return 1
+    return 0
+
+
+def handle_status(args) -> int:
+    print("Checking agent status...")
+    return 0
+
+
+def handle_logs(args) -> int:
+    print(f"Fetching logs for agent: {args.agent_id}")
+    return 0
+
+
+def cli(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Agent Orchestrator CLI")
     parser.add_argument("--config", "-c", help="Path to config file")
     parser.add_argument("--verbose", "-v", action="store_true", help="Enable verbose output")
@@ -27,7 +50,7 @@ def cli():
     logs_parser.add_argument("agent_id", help="Agent ID")
     logs_parser.add_argument("--tail", "-t", type=int, default=50, help="Number of lines")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.verbose:
         configure_logging("DEBUG")
@@ -35,20 +58,21 @@ def cli():
         configure_logging("INFO")
 
     if args.command == "init":
-        print(f"Initializing project: {args.name}")
+        return handle_init(args)
     elif args.command == "deploy":
-        print(f"Deploying agent from manifest: {args.manifest}")
+        return handle_deploy(args)
     elif args.command == "status":
-        print("Checking agent status...")
+        return handle_status(args)
     elif args.command == "logs":
-        print(f"Fetching logs for agent: {args.agent_id}")
+        return handle_logs(args)
     else:
         parser.print_help()
-        sys.exit(1)
+        return 1
 
 
 if __name__ == "__main__":
-    cli()
+    sys.exit(cli())
+
 
 # 2019-01-03T18:44:00 update
 
