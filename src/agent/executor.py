@@ -7,11 +7,28 @@ from uuid import uuid4
 
 
 class AgentExecutor:
-    def __init__(self, max_concurrent: int = 5):
+    def __init__(self, max_concurrent: int = 5, max_results: int = 1000, ttl: Optional[float] = None):
         self.max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._results: Dict[str, Any] = {}
+        self.max_results = max_results
+        self.ttl = ttl
+
+    def _prune_results(self) -> None:
+        now = time.time()
+        # 1. TTL prune
+        if self.ttl is not None:
+            expired = [k for k, v in self._results.items() if now - v[1] > self.ttl]
+            for k in expired:
+                self._results.pop(k, None)
+
+        # 2. Max count prune (FIFO)
+        if len(self._results) > self.max_results:
+            sorted_keys = sorted(self._results.keys(), key=lambda k: self._results[k][1])
+            excess = len(self._results) - self.max_results
+            for k in sorted_keys[:excess]:
+                self._results.pop(k, None)
 
     async def execute(self, agent_id: str, task: Dict[str, Any], handler: Callable) -> str:
         execution_id = str(uuid4())
@@ -22,11 +39,12 @@ class AgentExecutor:
             self._active_tasks[execution_id] = task_obj
             try:
                 result = await task_obj
-                self._results[execution_id] = result
+                self._results[execution_id] = (result, time.time())
             except Exception as e:
-                self._results[execution_id] = {"error": str(e)}
+                self._results[execution_id] = ({"error": str(e)}, time.time())
             finally:
                 self._active_tasks.pop(execution_id, None)
+                self._prune_results()
         return execution_id
 
     async def _run_execution(self, exec_id: str, agent_id: str, task: Dict, handler: Callable) -> Any:
@@ -43,7 +61,11 @@ class AgentExecutor:
         }
 
     def get_result(self, execution_id: str) -> Optional[Any]:
-        return self._results.get(execution_id)
+        self._prune_results()
+        entry = self._results.get(execution_id)
+        if entry:
+            return entry[0]
+        return None
 
     def cancel(self, execution_id: str) -> bool:
         task = self._active_tasks.get(execution_id)
