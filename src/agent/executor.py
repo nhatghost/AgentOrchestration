@@ -12,14 +12,16 @@ class AgentExecutor:
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._results: Dict[str, Any] = {}
+        self._result_workspace: Dict[str, str] = {}
 
-    async def execute(self, agent_id: str, task: Dict[str, Any], handler: Callable) -> str:
+    async def execute(self, agent_id: str, task: Dict[str, Any], handler: Callable, workspace_id: str = "default") -> str:
         execution_id = str(uuid4())
         async with self._semaphore:
             task_obj = asyncio.create_task(
                 self._run_execution(execution_id, agent_id, task, handler)
             )
             self._active_tasks[execution_id] = task_obj
+            self._result_workspace[execution_id] = workspace_id
             try:
                 result = await task_obj
                 self._results[execution_id] = result
@@ -44,6 +46,17 @@ class AgentExecutor:
 
     def get_result(self, execution_id: str) -> Optional[Any]:
         return self._results.get(execution_id)
+
+    def get_result_scoped(self, execution_id: str, workspace_id: str) -> Optional[Any]:
+        if self._result_workspace.get(execution_id) != workspace_id:
+            return None
+        return self._results.get(execution_id)
+
+    def list_results(self, workspace_id: Optional[str] = None) -> Dict[str, Any]:
+        if workspace_id is None:
+            return dict(self._results)
+        return {eid: res for eid, res in self._results.items() if self._result_workspace.get(eid) == workspace_id}
+
 
     def cancel(self, execution_id: str) -> bool:
         task = self._active_tasks.get(execution_id)
